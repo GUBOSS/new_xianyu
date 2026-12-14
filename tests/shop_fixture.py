@@ -18,7 +18,8 @@ def wait_until(predicate, seconds: float = 9) -> None:
     while not predicate():
         if time.monotonic() > end:
             raise TimeoutError("内置浏览器未返回预期结果")
-        QTest.qWait(60)
+        W.QApplication.processEvents()
+        time.sleep(0.015)
 
 
 def run() -> None:

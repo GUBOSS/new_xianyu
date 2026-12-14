@@ -11,8 +11,15 @@ class DB:
         with self.open() as c:
             c.executescript("""
             PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS manual_items(id TEXT PRIMARY KEY,data TEXT);
             CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,data TEXT,active INTEGER DEFAULT 0,ready INTEGER DEFAULT 0,revision INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS web_ready(task INTEGER, keyword TEXT, PRIMARY KEY(task,keyword));
+            CREATE TABLE IF NOT EXISTS web_items(task INTEGER, keyword TEXT, item TEXT, PRIMARY KEY(task,keyword,item));
+            CREATE TRIGGER IF NOT EXISTS reset_web_ready AFTER UPDATE OF data ON tasks
+                BEGIN DELETE FROM web_ready WHERE task=NEW.id; DELETE FROM web_items WHERE task=NEW.id; END;
+            CREATE TRIGGER IF NOT EXISTS delete_web_ready AFTER DELETE ON tasks
+                BEGIN DELETE FROM web_ready WHERE task=OLD.id; DELETE FROM web_items WHERE task=OLD.id; END;
+            CREATE TABLE IF NOT EXISTS web_clock(id INTEGER PRIMARY KEY, started REAL);
+            CREATE TABLE IF NOT EXISTS manual_items(id TEXT PRIMARY KEY,data TEXT);
             CREATE TABLE IF NOT EXISTS goods(id TEXT PRIMARY KEY,title TEXT,price REAL,area TEXT,published TEXT,found TEXT,status TEXT,url TEXT,image TEXT,fav INTEGER DEFAULT 0,matched INTEGER DEFAULT 0,anchor REAL);
             CREATE TABLE IF NOT EXISTS prices(id TEXT,price REAL,time TEXT);
             CREATE INDEX IF NOT EXISTS price_id ON prices(id);

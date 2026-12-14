@@ -13,15 +13,18 @@ PORT = 38471
 ORIGIN = "chrome-extension://igifeknpdlofmnhmbiicgocpjbajfodb"
 
 
-def decode_page(payload: bytes) -> list[Item]:
+def decode_page(payload: bytes, *, full_page: bool = False) -> list[Item]:
     """校验扩展快照，丢弃重复编号，字段错误时拒绝整批。"""
     rows = json.loads(payload.decode("utf-8"))
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
+    if not isinstance(rows, list) or not rows or (not full_page and len(rows) > 200):
         raise ValueError
     unique = {}
     for row in rows:
         if not isinstance(row, dict) or set(row) != {"id", "title", "price", "area"}:
             raise ValueError
+        unpriced = full_page and row["price"] is None
+        if unpriced:
+            row["price"] = "0"
         if not all(
             isinstance(v, str) and len(v) <= 300 and v.isprintable()
             for v in row.values()
@@ -36,7 +39,10 @@ def decode_page(payload: bytes) -> list[Item]:
             row["price"],
             row["area"],
         )
-        if item.price <= 0:
+        if unpriced:
+            item.price = None
+            item.status = "价格待核"
+        elif item.price <= 0:
             raise ValueError
         unique[key] = item
     return list(unique.values())

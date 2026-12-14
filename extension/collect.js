@@ -1,5 +1,5 @@
-// 注入函数必须自包含。只在用户点击时处理当前搜索页已渲染的内容。
-function collect(embedded = false) {
+// 注入函数必须自包含。只处理当前搜索页已渲染的内容，不主动请求数据。
+function collect(embedded = false, fullPage = false) {
   if (location.origin !== 'https://www.goofish.com' || !/^\/search\/?$/.test(location.pathname))
     return {error: '请先打开闲鱼网页版搜索结果页'};
 
@@ -112,6 +112,7 @@ function collect(embedded = false) {
   const nodes = document.querySelectorAll(selector);
   const entries = new Map();
   const missed = new Map();
+  const areas = new Map();
   const previous = globalThis.xyPriceEditor;
   const current = previous?.host.isConnected && previous.page === location.href;
   let priceNodes = 0;
@@ -123,6 +124,7 @@ function collect(embedded = false) {
     if (!visible(node) && getComputedStyle(node).display !== 'contents') continue;
     ids.add(id);
     const card = findCard(node, id);
+    if (fullPage) areas.set(id, clean(text(card, areaSelector), 40));
     const lines = (card.innerText || '').split(/\n+/).map(s => s.trim());
     const title = clean(text(card, titleSelector) || node.getAttribute('title')
       || lines.find(s => s.length >= 2 && !/[¥￥]|想要|包邮$|^[\d.,]+$/.test(s))
@@ -133,11 +135,11 @@ function collect(embedded = false) {
     if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(price) || Number(price) === 0) {
       missingPrice++;
       if (card.querySelector(priceSelector)) priceNodes++;
-      if (missed.size < 200) missed.set(id, title);
+      if (fullPage || missed.size < 200) missed.set(id, title);
       continue;
     }
     entries.set(id, {id, title, price, area:clean(text(card, areaSelector), 40)});
-    if (entries.size === 200) break;
+    if (!fullPage && entries.size === 200) break;
   }
   // 自动解析全部失败时，仅在当前页面允许用户核对并填写看得见的报价。
   // 不跨导航存储，不自动发送；下次点击时重新校验页面商品编号。
@@ -180,6 +182,12 @@ function collect(embedded = false) {
   if (entries.size || !missed.size) {
     previous?.host.remove();
     delete globalThis.xyPriceEditor;
+  }
+  // 后台全页扫描保留可识别编号；无可靠标价时不猜测、不触发价格提醒。
+  if (fullPage) {
+    for (const id of ids) {
+      if (!entries.has(id)) entries.set(id,{id,title:missed.get(id) || '标题待核',price:null,area:areas.get(id) || ''});
+    }
   }
   const error = entries.size ? '' : '未识别商品 · 候选节点 ' + nodes.length + '，有效编号 ' + ids.size
     + '，缺标题 ' + missingTitle + '，价格不明确 ' + missingPrice + '，含价格节点 ' + priceNodes;

@@ -56,6 +56,34 @@ const fs = require('node:fs');
     await page.evaluate(()=>{globalThis.xyPriceEditor.fields.get('900').value='19500'});
     assert.equal((await page.evaluate(code)).items[0].price,'19500');
     assert.equal(await page.evaluate(()=>!!globalThis.xyPriceEditor),false);
+    const pager=fs.readFileSync('extension/collect.js','utf8')+'\n'+fs.readFileSync('extension/pager.js','utf8');
+    const inspect=(advance=false, expected=0)=>page.evaluate(pager+'; inspectSearch('+advance+','+expected+')');
+    await page.setContent(Array.from({length:220},(_,i)=>card(i,'1200')).join('')+card(220,'面议')+
+      '<div class="search-pagination"><button disabled>‹</button><div><b>1</b>/50</div><button onclick="window.nextPage=true"><svg></svg></button></div>');
+    const first=await inspect();
+    assert.equal(first.items.length,221);
+    assert.equal(first.items[220].price,null);
+    assert.equal(first.items[220].area,'杭州');
+    assert.deepEqual([first.index,first.total,first.more,first.stalled],[1,50,true,false]);
+    assert.ok((await inspect(true,2)).stalled);
+    assert.ok((await inspect(true,1)).clicked);
+    assert.equal(await page.evaluate(()=>window.nextPage),true);
+    await page.setContent(card(1,'1000')+'<nav><button>‹</button><span>2/3</span><button disabled>›</button></nav>');
+    assert.ok((await inspect()).stalled);
+    assert.ok((await inspect(true,2)).stalled);
+    await page.setContent(card(1,'1000')+'<div class="pager"><span>3/3</span><button disabled>下一页</button></div>');
+    assert.equal((await inspect()).more,false);
+    await page.setContent('<p>暂无相关商品</p>');
+    assert.equal((await inspect()).empty,true);
+    await page.setContent(card(1,'1000')+'<nav><button aria-current="page">1</button><button>2</button></nav>');
+    assert.ok((await inspect()).more);
+    await page.setContent(card(1,'1000')+'<a href="https://example.org/">下一页</a>');
+    assert.ok((await inspect(true,1)).stalled);
+    for (const msg of ['请先登录','访问过于频繁','请完成安全验证']) {
+      await page.setContent(card(1,'1000')+'<p>'+msg+'</p><button>下一页</button>');
+      assert.ok((await inspect()).blocked);
+      assert.ok((await inspect(true,1)).blocked);
+    }
     await page.goto('https://example.org/search?q=test');
     assert.ok((await page.evaluate(code)).error);
     console.log('DOM fixture passed');

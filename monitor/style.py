@@ -18,7 +18,9 @@ def stylesheet(bg: str, fg: str, panel: str, alt: str, dark: bool) -> str:
         QLabel#section {{font-size:17px;font-weight:600;}}
         QLabel#hint {{font-size:12px;color:#698594;}}
         QFrame#hero {{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #12433f,stop:1 #14645c);border-radius:16px;}}
-        QLabel#heroTitle {{color:white;font-size:20px;font-weight:600;}}
+        QFrame#hero QCheckBox,QFrame#hero QLabel {{color:#ceece6;font-size:13px;}}
+        QLabel#scan {{color:{"#86dbbf" if dark else "#116758"};font-weight:600;}}
+        QFrame#hero QLabel#heroTitle {{color:white;font-size:20px;font-weight:600;}}
         QLabel#card,QListWidget#recent,QTableWidget {{background:{panel};color:{fg};border:1px solid {line};border-radius:12px;padding:10px;outline:0;}}
         QListWidget#recent::item {{padding:10px;color:{fg};}}
         QListWidget#recent::item:hover,QListWidget#recent::item:selected,QTableWidget::item:selected {{background:{selected};color:{fg};}}

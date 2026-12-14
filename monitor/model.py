@@ -17,13 +17,14 @@ class Task:
     silent: bool = True
     source: str = "Mock"
     sheet: str = ""
+    web_minutes: int = 0
 
 
 @dataclass
 class Item:
     id: str
     title: str
-    price: float
+    price: float | None
     area: str
     published: str
     url: str

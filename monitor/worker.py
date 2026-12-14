@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from datetime import datetime
 from queue import Empty, Queue
 
@@ -12,6 +13,7 @@ from .excel import SOURCE, Excel, SheetError
 from .manual import Manual
 from .model import Item, Task, now
 from .notify import deliver
+from .refresh import GAP, MIN_GAP, Refresh
 from .rules import process, words
 from .source import Local, Mock, Restricted
 
@@ -25,6 +27,7 @@ class Worker(threading.Thread):
         self.stop_event = threading.Event()
         self.test = threading.Event()
         self.running = set()
+        self.refresh: Refresh | None = None
         self.inbox = Queue(maxsize=8)
         self.pending: asyncio.Queue[str] = asyncio.Queue()
         self.sources = {
@@ -121,7 +124,7 @@ class Worker(threading.Thread):
             "SELECT id,revision,data FROM tasks WHERE active"
         ):
             task = Task(**json.loads(data))
-            if task.source != WEB:
+            if task.source != WEB or task.web_minutes:
                 continue
             enabled = True
             keys = words(task.keyword)
@@ -147,8 +150,21 @@ class Worker(threading.Thread):
         try:
             while not self.stop_event.is_set():
                 rows = self.db.query("SELECT id,revision,data FROM tasks WHERE active")
+                if self.refresh:
+                    try:
+                        self.refresh.tick(
+                            rows, self.cfg.get(GAP, MIN_GAP), time.monotonic()
+                        )
+                    except Exception as exc:  # noqa: BLE001 — 隔离后台网页调度故障
+                        self.refresh.close()
+                        error = f"后台逐页刷新已停止，请检查数据或重启软件 · {type(exc).__name__}"
+                        self.refresh.status(error)
+                        self.log(error, True)
+                        self.refresh = None
                 has_web = any(
-                    json.loads(data).get("source") == WEB for _, _, data in rows
+                    task.source == WEB and not task.web_minutes
+                    for _, _, data in rows
+                    for task in [Task(**json.loads(data))]
                 )
                 if has_web and not server and loop.time() >= retry_at:
                     try:

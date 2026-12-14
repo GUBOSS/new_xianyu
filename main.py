@@ -10,8 +10,10 @@ from queue import Full
 from PySide6.QtCore import QLockFile, Qt, Signal
 
 from monitor.db import DB
+from monitor.refresh import Refresh
 from monitor.source import Local
 from monitor.ui import CONFIG, W, Window, read
+from monitor.webscan import PageReader
 from monitor.worker import Worker
 
 HOME = Path(os.getenv("LOCALAPPDATA", Path.home())) / "XianyuMonitor"
@@ -44,6 +46,8 @@ def autorun(enabled: bool) -> None:
 
 
 class App(Window):
+    navigate = Signal(object)
+    progress = Signal(str)
     notice = Signal(str)
     imported = Signal(int, int, int)
 
@@ -69,6 +73,17 @@ class App(Window):
         self.worker = Worker(self.db, cfg, self.notice.emit)
         self.imported.connect(self.shop.report)
         self.shop.submitted.connect(self.submit_page)
+        self.worker.refresh = Refresh(
+            self.db,
+            self.navigate.emit,
+            self.worker.log,
+            self.worker.pending.put_nowait,
+            self.progress.emit,
+            self.notice.emit,
+        )
+        self.reader = PageReader(self.shop, self.worker.refresh.results.put)
+        self.navigate.connect(self.reader.navigate)
+        self.progress.connect(self.scan_status.setText)
         self.worker.start()
 
     def submit_page(self, serial: int, items: list) -> None:
@@ -125,8 +140,9 @@ class App(Window):
 
     def shutdown(self):
         self.timer.stop()
-        self.shop.shutdown()
         self.worker.stop_event.set()
+        self.reader.close()
+        self.shop.shutdown()
         self.save_config(False)
         self.worker.join()
         self.tray.hide()

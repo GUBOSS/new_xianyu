@@ -9,6 +9,7 @@ from .browser import WEB
 from .excel import SOURCE
 from .manual import Manual, listing
 from .model import Task
+from .refresh import GAP, MIN_GAP
 from .shop import Shop, search_url, trusted
 
 PAGES = [
@@ -36,12 +37,14 @@ FIELDS = [
     "首次仅建立历史",
     "数据源",
     "Excel 文件",
+    "后台逐页刷新（0 关闭）",
 ]
 CONFIG = {
     "暗色主题": False,
     "关闭到托盘": True,
     "开机自启动": False,
     "JSON 文件": "",
+    GAP: MIN_GAP,
     "桌面通知": True,
     "Bark HTTPS": "",
     "企业微信 HTTPS": "",
@@ -67,6 +70,13 @@ def form(layout, values, labels):
         elif isinstance(v, (int, float)):
             w = W.QDoubleSpinBox() if k in ("low", "high", "drop") else W.QSpinBox()
             w.setRange(2 if k == "interval" else 0, 100000000)
+            if k == "web_minutes":
+                w.setMaximum(10080)
+                w.setSpecialValueText("关闭")
+                w.setSuffix(" 分钟后开始下一轮")
+            elif k == GAP:
+                w.setMinimum(MIN_GAP)
+                w.setToolTip("后台所有关键词、所有分页共用。请按授权要求调高间隔。")
             w.setValue(v)
         else:
             w = W.QLineEdit(v)
@@ -103,7 +113,7 @@ class Window(W.QMainWindow):
         super().__init__()
         self.db = db
         self.cfg = cfg
-        self.setWindowTitle("闲鱼监控助手   ·   1.3")
+        self.setWindowTitle("闲鱼监控助手   ·   1.4")
         self.resize(1160, 740)
         root = W.QWidget()
         self.setCentralWidget(root)
@@ -122,7 +132,7 @@ class Window(W.QMainWindow):
 
         self.nav.addItems(PAGES)
         column.addWidget(self.nav)
-        version = W.QLabel("    闲鱼监控助手     1.3")
+        version = W.QLabel("    闲鱼监控助手     1.4")
         version.setObjectName("version")
         column.addWidget(version)
         row.addWidget(side)
@@ -167,8 +177,29 @@ class Window(W.QMainWindow):
                 search.addWidget(self.keyword, 1)
                 search.addWidget(self.cap)
                 search.addWidget(self.region)
-                button(search, "开始搜索   →", self.quick).setObjectName("search")
+                start = button(search, "开始搜索   →", self.quick)
+                start.setObjectName("search")
                 group.addLayout(search)
+                auto = W.QHBoxLayout()
+                self.automatic = W.QCheckBox("后台逐页刷新")
+                self.minutes = W.QSpinBox()
+                self.minutes.setRange(1, 10080)
+                self.minutes.setValue(5)
+                self.minutes.setSuffix(" 分钟后开始下一轮")
+                self.minutes.hide()
+                self.automatic.toggled.connect(self.minutes.setVisible)
+                self.automatic.toggled.connect(
+                    lambda enabled, start=start: start.setText(
+                        "开始监控   →" if enabled else "开始搜索   →"
+                    )
+                )
+                auto.addWidget(self.automatic)
+                auto.addWidget(self.minutes)
+                auto.addStretch()
+                auto.addWidget(
+                    W.QLabel("仅在获准定时访问时开启，访问间隔可在系统设置中调整")
+                )
+                group.addLayout(auto)
                 layout.addWidget(hero)
                 grid = W.QGridLayout()
                 grid.setSpacing(10)
@@ -239,6 +270,23 @@ class Window(W.QMainWindow):
                     )
                     more.setMenu(menu)
                     bar.addWidget(more)
+                    self.scan_status = W.QLabel()
+                    self.scan_status.setTextFormat(Qt.PlainText)
+                    self.scan_status.setWordWrap(True)
+                    self.scan_status.setObjectName("scan")
+                    layout.addWidget(self.scan_status)
+                if i == 2:
+                    self.scope = W.QComboBox()
+                    self.scope.setMinimumWidth(200)
+                    self.scope.setMaximumWidth(300)
+                    self.scope.activated.connect(self.refresh)
+                    self.scope.setToolTip(
+                        "按任务查看最近一轮已读取的商品，更多历史可选全部商品"
+                    )
+                    bar.addWidget(self.scope)
+                    self.count = W.QLabel()
+                    bar.addWidget(self.count)
+                    bar.addStretch()
                 if i in (2, 3):
                     button(bar, "切换收藏", self.favorite)
                     button(bar, "录入闲鱼商品", lambda: self.record_item(False))
@@ -253,7 +301,7 @@ class Window(W.QMainWindow):
                 bar.addStretch()
                 table.setShowGrid(False)
                 table.verticalHeader().setDefaultSectionSize(45)
-                table.horizontalHeader().setStretchLastSection(True)
+                table.horizontalHeader().setStretchLastSection(i != 1)
                 table.horizontalHeader().setDefaultAlignment(
                     Qt.AlignLeft | Qt.AlignVCenter
                 )
@@ -288,7 +336,11 @@ class Window(W.QMainWindow):
             self.keyword.setFocus()
             return
         task = Task(
-            key, high=self.cap.value(), area=self.region.text().strip(), source=WEB
+            key,
+            high=self.cap.value(),
+            area=self.region.text().strip(),
+            source=WEB,
+            web_minutes=self.minutes.value() if self.automatic.isChecked() else 0,
         )
         with self.db.open() as conn:
             existing = next(
@@ -306,7 +358,11 @@ class Window(W.QMainWindow):
                 )
             else:
                 conn.execute("UPDATE tasks SET active=1 WHERE id=?", (existing,))
-        self.open_link(search_url(key))
+        if task.web_minutes:
+            self.nav.setCurrentRow(1)
+            self.refresh()
+        else:
+            self.open_link(search_url(key))
 
     def open_link(self, url: QUrl | str) -> None:
         """在应用内查看闲鱼商品；其他来源的外部链接仍使用系统浏览器。"""
@@ -419,7 +475,8 @@ class Window(W.QMainWindow):
                 return
         url = search_url(key)
         if not external:
-            if json.loads(rows[0][0]).get("source") == WEB:
+            task = Task(**json.loads(rows[0][0]))
+            if task.source == WEB and not task.web_minutes:
                 self.db.query("UPDATE tasks SET active=1 WHERE id=?", (tid,))
             self.open_link(url)
         elif not QDesktopServices.openUrl(url):
@@ -454,7 +511,11 @@ class Window(W.QMainWindow):
             controls["sheet"].setPlaceholderText("选择参考项目导出的商品表")
             note = W.QLabel("自动跟踪同目录同前缀的时间戳表格。仅本地读取，不联网。")
             f.addRow(pick, note)
-            web_tip = W.QLabel("打开搜索页后自动识别当前商品。")
+            web_tip = W.QLabel(
+                f"仅在获准定时访问时开启。所有自动翻页共用 {self.cfg[GAP]} 秒间隔，"
+                "请按授权要求在系统设置中调整。关闭时只识别前台搜索页。"
+            )
+            web_tip.setWordWrap(True)
             f.addRow(web_tip)
             f.addRow(b)
 
@@ -471,6 +532,7 @@ class Window(W.QMainWindow):
                 f.setRowVisible(controls["sheet"], name == SOURCE)
                 f.setRowVisible(pick, name == SOURCE)
                 f.setRowVisible(web_tip, name == WEB)
+                f.setRowVisible(controls["web_minutes"], name == WEB)
                 for field in ("hours", "condition", "interval"):
                     f.setRowVisible(controls[field], name != WEB)
 
@@ -483,6 +545,8 @@ class Window(W.QMainWindow):
                 if t.source == WEB:
                     t.hours = 0
                     t.condition = ""
+                else:
+                    t.web_minutes = 0
                 if t.source == SOURCE and not t.sheet:
                     W.QMessageBox.warning(
                         d, "请选择文件", "请选择参考项目导出的 .xlsx 文件"
@@ -520,8 +584,31 @@ class Window(W.QMainWindow):
         self.refresh()
         if s == "启动" and tid:
             rows = self.db.query("SELECT data FROM tasks WHERE id=?", (tid,))
-            if rows and json.loads(rows[0][0]).get("source") == WEB:
-                self.web_search()
+            if rows:
+                task = Task(**json.loads(rows[0][0]))
+                if task.source == WEB and not task.web_minutes:
+                    self.web_search()
+
+    def latest_query(self) -> tuple[str, tuple]:
+        """更新逐页监控的结果范围，返回对应 SQL 条件与参数。"""
+        choices = self.db.query(
+            "SELECT task,keyword FROM web_items UNION SELECT task,keyword FROM web_ready ORDER BY 1,2"
+        )
+        if choices != getattr(self, "scopes", None):
+            old = self.scope.currentData()
+            self.scopes = choices
+            self.scope.clear()
+            self.scope.addItem("全部商品")
+            for index, (task, keyword) in enumerate(choices, 1):
+                self.scope.addItem(f"最近一轮 · {task} · {keyword}", (task, keyword))
+                if (task, keyword) == old:
+                    self.scope.setCurrentIndex(index)
+        if self.scope.currentData():
+            return (
+                "WHERE g.id IN (SELECT item FROM web_items WHERE task=? AND keyword=?) ",
+                self.scope.currentData(),
+            )
+        return "", ()
 
     def refresh(self):
         """刷新当前页，保留选中的记录。"""
@@ -537,13 +624,16 @@ class Window(W.QMainWindow):
                 self.recent_rows = recent
                 self.recent.clear()
                 for title, price, area, url in recent:
+                    amount = f"¥ {price:,.2f}" if price is not None else "待核价"
                     item = W.QListWidgetItem(
-                        f"¥ {price:,.2f}      {area or '地区未知'}     ·     {title}"
+                        f"{amount}      {area or '地区未知'}     ·     {title}"
                     )
                     item.setData(Qt.UserRole, url)
                     self.recent.addItem(item)
                 if not recent:
-                    self.recent.addItem("还没有商品。搜索后，匹配的商品会出现在这里。")
+                    self.recent.addItem(
+                        "还没有商品。搜索后，识别到的商品会出现在这里。"
+                    )
             for card, label, sql in zip(
                 self.cards,
                 ["监控任务", "运行中", "今日新增", "符合条件", "通知成功", "异常记录"],
@@ -561,13 +651,15 @@ class Window(W.QMainWindow):
                 )
             return
         if i == 1:
-            heads = "编号 关键词 数据源 间隔(秒) 状态 价格范围"
+            heads = "编号 关键词 数据源 刷新方式 状态 价格范围"
             rows = [
                 (
                     key,
                     t.keyword,
                     t.source,
-                    "页面识别" if t.source == WEB else t.interval,
+                    (f"逐页 · {t.web_minutes} 分钟" if t.web_minutes else "前台识别")
+                    if t.source == WEB
+                    else f"{t.interval} 秒",
                     "运行中" if a else "暂停",
                     f"{t.low} ~ {t.high or '不限'}",
                 )
@@ -576,11 +668,17 @@ class Window(W.QMainWindow):
             ]
         elif i in (2, 3):
             heads = "ID 图片 商品名称 现价 上次价格 所在地 发布时间 发现时间 状态 详情链接 收藏 命中"
+            where, params = ("WHERE fav ", ()) if i == 3 else self.latest_query()
             rows = q(
-                """SELECT id,image,title,price,(SELECT price FROM prices p WHERE p.id=g.id ORDER BY rowid DESC LIMIT 1 OFFSET 1),area,published,found,status,url,fav,matched FROM goods g """
-                + ("WHERE fav " if i == 3 else "")
-                + "ORDER BY rowid DESC"
+                """SELECT id,image,title,price,CASE WHEN g.price IS NULL
+                THEN (SELECT price FROM prices p WHERE p.id=g.id ORDER BY rowid DESC LIMIT 1)
+                ELSE (SELECT price FROM prices p WHERE p.id=g.id ORDER BY rowid DESC LIMIT 1 OFFSET 1) END,area,published,found,status,url,fav,matched FROM goods g """
+                + where
+                + "ORDER BY rowid DESC",
+                params,
             )
+            if i == 2:
+                self.count.setText(f"{len(rows)} 件")
         elif i == 4:
             heads = "商品ID 价格 时间"
             rows = q("SELECT * FROM prices ORDER BY rowid DESC")

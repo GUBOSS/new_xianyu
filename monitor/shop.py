@@ -1,4 +1,4 @@
-"""内置搜索页。只处理前台已呈现的结果，不定时刷新网站。"""
+"""内置搜索页。前台和独立的后台分页视图共用 Qt 管理的会话。"""
 
 import json
 from pathlib import Path
@@ -73,6 +73,7 @@ class Shop(QWidget):
             Path(__file__).resolve().parents[1] / "extension" / "collect.js"
         ).read_text(encoding="utf8")
         self.script = "(()=>{" + code + "\nreturn JSON.stringify(collect(true));})()"
+        self.page_type = Page
         self.profile = QWebEngineProfile("Shop", self)
         self.profile.setPersistentStoragePath(str(self.home / "web"))
         self.profile.setCachePath(str(self.home / "cache"))
@@ -194,7 +195,7 @@ class Shop(QWidget):
             self.status.setText(
                 f"已识别 {total} 件   ·   关键词匹配 {count} 件"
                 if count >= 0
-                else "请在任务页启动闲鱼网页任务，再点重新识别"
+                else "当前页仅供查看 · 后台逐页进度请看监控任务"
             )
 
     def back(self) -> None:
