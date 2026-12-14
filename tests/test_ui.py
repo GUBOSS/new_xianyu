@@ -48,7 +48,12 @@ class UI(unittest.TestCase):
                 self.assertEqual(win.tables[1].item(0, 1).text(), "平板")
                 win.tables[1].selectRow(0)
             for op, state in (("启动", 1), ("暂停", 0)):
-                win.action(op)
+                with patch.object(win.shop, "open") as opened:
+                    win.action(op)
+                    if state:
+                        opened.assert_called_once()
+                        self.assertEqual(win.nav.currentRow(), 8)
+                        win.nav.setCurrentRow(1)
                 self.assertEqual(db.query("select active from tasks"), [(state,)])
             with patch.object(
                 W.QMessageBox, "question", return_value=W.QMessageBox.Yes
@@ -73,12 +78,12 @@ class UI(unittest.TestCase):
             win.nav.setCurrentRow(1)
             win.tables[1].selectRow(0)
             with patch.object(W.QInputDialog, "getItem", return_value=("", False)):
-                win.web_search()
+                win.web_search(external=True)
             launch.assert_not_called()
             with patch.object(
                 W.QInputDialog, "getItem", return_value=("相机 & C++#1", True)
             ):
-                win.web_search()
+                win.web_search(external=True)
             launch.assert_called_once()
             url = urlsplit(bytes(launch.call_args.args[0].toEncoded()).decode())
             self.assertEqual(

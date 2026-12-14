@@ -3,6 +3,7 @@ import json
 import logging
 import threading
 from datetime import datetime
+from queue import Empty, Queue
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -24,6 +25,7 @@ class Worker(threading.Thread):
         self.stop_event = threading.Event()
         self.test = threading.Event()
         self.running = set()
+        self.inbox = Queue(maxsize=8)
         self.pending: asyncio.Queue[str] = asyncio.Queue()
         self.sources = {
             SOURCE: Excel(),
@@ -156,7 +158,7 @@ class Worker(threading.Thread):
                             PORT,
                             limit=8192,
                         )
-                        self.log("网页接收已开启，请点击浏览器扩展发送商品")
+                        self.log("网页识别已启用，外部扩展也可连接")
                     except OSError:
                         self.log(f"无法开启网页接收，请检查本机端口 {PORT}", True)
                         retry_at = loop.time() + 30
@@ -183,6 +185,13 @@ class Worker(threading.Thread):
                         coalesce=True,
                     )
                 versions = current
+                try:
+                    serial, items, reply = self.inbox.get_nowait()
+                except Empty:
+                    pass
+                else:
+                    count = self.accept_page(items)
+                    reply(serial, len(items), count)
                 if self.test.is_set():
                     self.test.clear()
                     await self.send("测试通知 · 闲鱼监控助手 " + now())

@@ -1,5 +1,5 @@
 // 注入函数必须自包含。只在用户点击时处理当前搜索页已渲染的内容。
-function collect() {
+function collect(embedded = false) {
   if (location.origin !== 'https://www.goofish.com' || !/^\/search\/?$/.test(location.pathname))
     return {error: '请先打开闲鱼网页版搜索结果页'};
 
@@ -128,7 +128,7 @@ function collect() {
       || lines.find(s => s.length >= 2 && !/[¥￥]|想要|包邮$|^[\d.,]+$/.test(s))
       || card.querySelector('img[alt]')?.alt, 300);
     if (!title) { missingTitle++; continue; }
-    const manual = current && previous.fields.get(id)?.value.trim();
+    const manual = !embedded && current && previous.fields.get(id)?.value.trim();
     const price = manual || priceOf(card);
     if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(price) || Number(price) === 0) {
       missingPrice++;
@@ -141,7 +141,7 @@ function collect() {
   }
   // 自动解析全部失败时，仅在当前页面允许用户核对并填写看得见的报价。
   // 不跨导航存储，不自动发送；下次点击时重新校验页面商品编号。
-  if (!entries.size && missed.size && !current) {
+  if (!embedded && !entries.size && missed.size && !current) {
     previous?.host.remove();
     const host = document.createElement('div');
     const panel = host.attachShadow({mode:'closed'});

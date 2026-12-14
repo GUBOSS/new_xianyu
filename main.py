@@ -5,8 +5,9 @@ import subprocess
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from queue import Full
 
-from PySide6.QtCore import QLockFile, Signal
+from PySide6.QtCore import QLockFile, Qt, Signal
 
 from monitor.db import DB
 from monitor.source import Local
@@ -44,6 +45,7 @@ def autorun(enabled: bool) -> None:
 
 class App(Window):
     notice = Signal(str)
+    imported = Signal(int, int, int)
 
     def __init__(self):
         cfg = CONFIG.copy()
@@ -65,7 +67,17 @@ class App(Window):
             self.tray.show()
         self.notice.connect(self.desktop)
         self.worker = Worker(self.db, cfg, self.notice.emit)
+        self.imported.connect(self.shop.report)
+        self.shop.submitted.connect(self.submit_page)
         self.worker.start()
+
+    def submit_page(self, serial: int, items: list) -> None:
+        """将经过校验的网页商品投给后台，不在界面线程发送通知。"""
+        try:
+            self.worker.inbox.put_nowait((serial, items, self.imported.emit))
+        except Full:
+            self.shop.last = None
+            self.shop.status.setText("等待处理前一批商品…")
 
     def desktop(self, body):
         if self.tray.isVisible():
@@ -113,6 +125,7 @@ class App(Window):
 
     def shutdown(self):
         self.timer.stop()
+        self.shop.shutdown()
         self.worker.stop_event.set()
         self.save_config(False)
         self.worker.join()
@@ -121,6 +134,7 @@ class App(Window):
 
 if __name__ == "__main__":
     HOME.mkdir(exist_ok=True)
+    W.QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = W.QApplication(sys.argv)
     lock = QLockFile(str(HOME / "instance.lock"))
     if not lock.tryLock(0):
@@ -133,6 +147,36 @@ if __name__ == "__main__":
             )
         ],
     )
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
+        import lzma
+
+        from monitor.runtime import prepare_engine
+
+        folder = (
+            Path(__file__).resolve().parent
+            / "tools"
+            / "Lib"
+            / "site-packages"
+            / "PySide6"
+        )
+        if (folder / "Qt6WebEngineCore.dll.xz").is_file() and not (
+            folder / "Qt6WebEngineCore.dll"
+        ).is_file():
+            splash = W.QProgressDialog("首次启动，正在准备内置浏览器…", None, 0, 0)
+            splash.setWindowTitle("闲鱼监控助手")
+            splash.setMinimumWidth(340)
+            splash.show()
+            app.processEvents()
+            try:
+                prepare_engine(folder)
+            except (OSError, lzma.LZMAError, ValueError, EOFError):
+                W.QMessageBox.critical(
+                    None,
+                    "初始化失败",
+                    "请完整解压到可写目录，并确保有 200 MB 可用空间。",
+                )
+                sys.exit(1)
+            splash.hide()
     window = App()
     app.aboutToQuit.connect(window.shutdown)
     window.show()

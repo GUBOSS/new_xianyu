@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from urllib.parse import urlencode
 
 from PySide6 import QtWidgets as W
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -10,6 +9,7 @@ from .browser import WEB
 from .excel import SOURCE
 from .manual import Manual, listing
 from .model import Task
+from .shop import Shop, search_url, trusted
 
 PAGES = [
     "监控首页",
@@ -20,6 +20,7 @@ PAGES = [
     "消息记录",
     "运行日志",
     "系统设置",
+    "闲鱼搜索",
 ]
 FIELDS = [
     "商品关键词（、分隔，任一）",
@@ -94,6 +95,7 @@ def button(layout, text, fn):
     b = W.QPushButton(text)
     b.clicked.connect(fn)
     layout.addWidget(b)
+    return b
 
 
 class Window(W.QMainWindow):
@@ -101,15 +103,29 @@ class Window(W.QMainWindow):
         super().__init__()
         self.db = db
         self.cfg = cfg
-        self.setWindowTitle("闲鱼监控助手   /   V1.2")
+        self.setWindowTitle("闲鱼监控助手   ·   1.3")
         self.resize(1160, 740)
         root = W.QWidget()
         self.setCentralWidget(root)
         row = W.QHBoxLayout(root)
+        row.setContentsMargins(0, 0, 0, 0)
+        side = W.QFrame()
+        side.setObjectName("side")
+        side.setFixedWidth(183)
+        column = W.QVBoxLayout(side)
+        column.setContentsMargins(14, 22, 14, 16)
+        brand = W.QLabel("   ◈   拾物")
+        brand.setObjectName("brand")
+        column.addWidget(brand)
+        column.addSpacing(24)
         self.nav = W.QListWidget()
-        self.nav.setFixedWidth(176)
+
         self.nav.addItems(PAGES)
-        row.addWidget(self.nav)
+        column.addWidget(self.nav)
+        version = W.QLabel("    闲鱼监控助手     1.3")
+        version.setObjectName("version")
+        column.addWidget(version)
+        row.addWidget(side)
         self.stack = W.QStackedWidget()
         row.addWidget(self.stack)
         self.tables = {}
@@ -118,22 +134,77 @@ class Window(W.QMainWindow):
             page = W.QWidget()
             self.stack.addWidget(page)
             layout = W.QVBoxLayout(page)
-            layout.addWidget(W.QLabel("<h2>" + name + "</h2>"))
+            layout.setContentsMargins(26, 20, 26, 18)
+            layout.setSpacing(14)
+            heading = W.QLabel(name)
+            heading.setObjectName("heading")
+            layout.addWidget(heading)
             bar = W.QHBoxLayout()
             layout.addLayout(bar)
             if i == 0:
+                hero = W.QFrame()
+                hero.setObjectName("hero")
+                group = W.QVBoxLayout(hero)
+                group.setContentsMargins(24, 20, 24, 24)
+                group.setSpacing(14)
+                title = W.QLabel("今天想找什么？")
+                title.setObjectName("heroTitle")
+                group.addWidget(title)
+                search = W.QHBoxLayout()
+                self.keyword = W.QLineEdit()
+                self.keyword.setPlaceholderText("输入商品名称，例如 闪600")
+                self.keyword.setClearButtonEnabled(True)
+                self.keyword.returnPressed.connect(self.quick)
+                self.cap = W.QDoubleSpinBox()
+                self.cap.setRange(0, 100000000)
+                self.cap.setSpecialValueText("最高价不限")
+                self.cap.setPrefix("¥  ")
+                self.cap.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
+                self.cap.setFixedWidth(140)
+                self.region = W.QLineEdit()
+                self.region.setPlaceholderText("全国")
+                self.region.setFixedWidth(104)
+                search.addWidget(self.keyword, 1)
+                search.addWidget(self.cap)
+                search.addWidget(self.region)
+                button(search, "开始搜索   →", self.quick).setObjectName("search")
+                group.addLayout(search)
+                layout.addWidget(hero)
                 grid = W.QGridLayout()
-                layout.addLayout(grid)
+                grid.setSpacing(10)
                 for j in range(6):
                     card = W.QLabel()
                     card.setObjectName("card")
-                    grid.addWidget(card, j // 3, j % 3)
+                    card.setFixedHeight(88)
+                    grid.addWidget(card, 0, j)
+                    grid.setColumnStretch(j, 1)
                     self.cards.append(card)
-                layout.addWidget(
-                    W.QLabel(
-                        "本地模式   ·   闲鱼网页 / 闲鱼 Excel / 手动录入 / Mock / JSON   ·   双击商品打开原链接"
-                    )
+                layout.addLayout(grid)
+                recent = W.QHBoxLayout()
+                label = W.QLabel("最近发现")
+                label.setObjectName("section")
+                recent.addWidget(label, 1)
+                button(recent, "全部商品  →", lambda: self.nav.setCurrentRow(2))
+                layout.addLayout(recent)
+                self.recent = W.QListWidget()
+                self.recent.setObjectName("recent")
+                self.recent.itemDoubleClicked.connect(
+                    lambda item: self.open_link(item.data(Qt.UserRole))
                 )
+                layout.addWidget(self.recent, 1)
+            elif i == 8:
+                self.shop = Shop(Path(self.db.path).parent)
+                button(
+                    bar,
+                    "闲鱼首页 / 登录",
+                    lambda: self.open_link("https://www.goofish.com/"),
+                )
+                button(bar, "回到首页", lambda: self.nav.setCurrentRow(0))
+                button(
+                    bar, "查看商品", lambda: self.nav.setCurrentRow(2)
+                ).setObjectName("primary")
+                bar.addStretch()
+                layout.addWidget(self.shop, 1)
             elif i == 7:
                 f = W.QFormLayout()
                 layout.addLayout(f)
@@ -149,22 +220,25 @@ class Window(W.QMainWindow):
                 layout.addStretch()
             else:
                 if i == 1:
-                    for label in [
-                        "新建",
-                        "编辑",
-                        "删除",
-                        "启动",
-                        "暂停",
-                        "全部启动",
-                        "全部停止",
-                    ]:
+                    button(
+                        bar, "＋ 新建任务", lambda: self.action("新建")
+                    ).setObjectName("primary")
+                    for label in ["启动", "暂停", "编辑"]:
                         button(bar, label, lambda _, s=label: self.action(s))
-                    button(bar, "闲鱼网页搜索", self.web_search)
-                    layout.addWidget(
-                        W.QLabel(
-                            "闲鱼网页任务需启动后，在搜索页点击扩展发送当前页。登录由浏览器管理。"
+                    button(bar, "打开搜索页", self.web_search)
+                    bar.addStretch()
+                    more = W.QPushButton("更多")
+                    menu = W.QMenu(more)
+                    for label in ["全部启动", "全部停止", "删除"]:
+                        menu.addAction(
+                            label, lambda checked=False, s=label: self.action(s)
                         )
+                    menu.addSeparator()
+                    menu.addAction(
+                        "用外部浏览器打开", lambda: self.web_search(external=True)
                     )
+                    more.setMenu(menu)
+                    bar.addWidget(more)
                 if i in (2, 3):
                     button(bar, "切换收藏", self.favorite)
                     button(bar, "录入闲鱼商品", lambda: self.record_item(False))
@@ -176,7 +250,14 @@ class Window(W.QMainWindow):
                 table.setSelectionBehavior(W.QAbstractItemView.SelectRows)
                 table.setSelectionMode(W.QAbstractItemView.SingleSelection)
                 table.verticalHeader().hide()
-                table.setAlternatingRowColors(True)
+                bar.addStretch()
+                table.setShowGrid(False)
+                table.verticalHeader().setDefaultSectionSize(45)
+                table.horizontalHeader().setStretchLastSection(True)
+                table.horizontalHeader().setDefaultAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter
+                )
+                table.setWordWrap(False)
                 if i in (2, 3):
                     table.cellDoubleClicked.connect(self.link)
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
@@ -193,12 +274,50 @@ class Window(W.QMainWindow):
             if self.cfg["暗色主题"]
             else ("#f2f6fa", "#172942", "#ffffff", "#edf4f8")
         )
-        self.setStyleSheet(f"""
-        QWidget {{font: 14px 'Microsoft YaHei UI'; color:{fg};background:{bg};}}
-        QListWidget,QTableWidget,QLabel#card,QHeaderView::section,QLineEdit,QAbstractSpinBox,QComboBox {{background:{panel};border:0;border-radius:8px;padding:6px;alternate-background-color:{alt};gridline-color:{alt};}}
-        QListWidget::item,QLabel#card {{padding:18px;}}
-        QListWidget::item:selected,QPushButton,QTableWidget::item:selected {{background:#087c70;color:white;border-radius:6px;padding:8px;}}
-        QPushButton:hover {{background:#109d89;}}""")
+        from .style import stylesheet
+
+        self.setStyleSheet(stylesheet(bg, fg, panel, alt, self.cfg["暗色主题"]))
+
+    def quick(self) -> None:
+        """按首页条件复用或创建任务，并直接打开关键词搜索。"""
+        key = self.keyword.text().strip(" 、")
+        if not key or "、" in key:
+            self.statusBar().showMessage(
+                "请输入一个商品关键词，多关键词请在任务页设置", 5000
+            )
+            self.keyword.setFocus()
+            return
+        task = Task(
+            key, high=self.cap.value(), area=self.region.text().strip(), source=WEB
+        )
+        with self.db.open() as conn:
+            existing = next(
+                (
+                    i
+                    for i, data in conn.execute("SELECT id,data FROM tasks")
+                    if Task(**json.loads(data)) == task
+                ),
+                None,
+            )
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO tasks(data,active) VALUES(?,1)",
+                    (json.dumps(vars(task)),),
+                )
+            else:
+                conn.execute("UPDATE tasks SET active=1 WHERE id=?", (existing,))
+        self.open_link(search_url(key))
+
+    def open_link(self, url: QUrl | str) -> None:
+        """在应用内查看闲鱼商品；其他来源的外部链接仍使用系统浏览器。"""
+        if not url:
+            return
+        target = QUrl(url)
+        if trusted(target):
+            self.nav.setCurrentRow(8)
+            self.shop.open(target)
+        elif target.scheme() in ("http", "https"):
+            QDesktopServices.openUrl(target)
 
     def choose(self):
         path, _ = W.QFileDialog.getOpenFileName(
@@ -219,7 +338,7 @@ class Window(W.QMainWindow):
     def link(self, r, c):
         url = self.sender().item(r, 9).text()
         if url:
-            QDesktopServices.openUrl(QUrl(url))
+            self.open_link(url)
 
     def record_item(self, update: bool) -> None:
         """打开本地录入框，更新时从所选手动商品恢复字段。"""
@@ -274,8 +393,8 @@ class Window(W.QMainWindow):
         button(layout, "保存报价", save)
         dialog.exec()
 
-    def web_search(self) -> None:
-        """从选中任务选择一个关键词，交给系统浏览器搜索，不读取会话。"""
+    def web_search(self, checked=False, *, external: bool = False) -> None:
+        """选择任务关键词，默认在内置搜索页打开。"""
         tid = self.selected()
         if not tid:
             self.statusBar().showMessage("请先选择监控任务", 5000)
@@ -298,8 +417,12 @@ class Window(W.QMainWindow):
             )
             if not ok:
                 return
-        url = QUrl("https://www.goofish.com/search?" + urlencode({"q": key}))
-        if not QDesktopServices.openUrl(url):
+        url = search_url(key)
+        if not external:
+            if json.loads(rows[0][0]).get("source") == WEB:
+                self.db.query("UPDATE tasks SET active=1 WHERE id=?", (tid,))
+            self.open_link(url)
+        elif not QDesktopServices.openUrl(url):
             W.QMessageBox.warning(self, "无法打开浏览器", "请检查系统默认浏览器设置。")
 
     def action(self, s):
@@ -317,7 +440,7 @@ class Window(W.QMainWindow):
                     )
                 )
                 if tid
-                else Task("")
+                else Task("", source=WEB)
             )
             d = W.QDialog(self)
             d.setWindowTitle(s + "监控任务")
@@ -331,9 +454,7 @@ class Window(W.QMainWindow):
             controls["sheet"].setPlaceholderText("选择参考项目导出的商品表")
             note = W.QLabel("自动跟踪同目录同前缀的时间戳表格。仅本地读取，不联网。")
             f.addRow(pick, note)
-            web_tip = W.QLabel(
-                "启动后在闲鱼搜索页点击浏览器扩展发送商品，不会自动刷新网页。"
-            )
+            web_tip = W.QLabel("打开搜索页后自动识别当前商品。")
             f.addRow(web_tip)
             f.addRow(b)
 
@@ -397,14 +518,32 @@ class Window(W.QMainWindow):
                 else (int(s == "启动"), tid),
             )
         self.refresh()
+        if s == "启动" and tid:
+            rows = self.db.query("SELECT data FROM tasks WHERE id=?", (tid,))
+            if rows and json.loads(rows[0][0]).get("source") == WEB:
+                self.web_search()
 
     def refresh(self):
         """刷新当前页，保留选中的记录。"""
         i = self.stack.currentIndex()
         q = self.db.query
-        if i == 7:
+        if i in (7, 8):
             return
         if i == 0:
+            recent = q(
+                "SELECT title,price,area,url FROM goods ORDER BY rowid DESC LIMIT 8"
+            )
+            if getattr(self, "recent_rows", None) != recent:
+                self.recent_rows = recent
+                self.recent.clear()
+                for title, price, area, url in recent:
+                    item = W.QListWidgetItem(
+                        f"¥ {price:,.2f}      {area or '地区未知'}     ·     {title}"
+                    )
+                    item.setData(Qt.UserRole, url)
+                    self.recent.addItem(item)
+                if not recent:
+                    self.recent.addItem("还没有商品。搜索后，匹配的商品会出现在这里。")
             for card, label, sql in zip(
                 self.cards,
                 ["监控任务", "运行中", "今日新增", "符合条件", "通知成功", "异常记录"],
@@ -418,7 +557,7 @@ class Window(W.QMainWindow):
                 ],
             ):
                 card.setText(
-                    f"{label}<h1>{q('SELECT count(*) FROM ' + sql)[0][0]}</h1>"
+                    f'{label}<br><span style="font-size:24px;font-weight:600">{q("SELECT count(*) FROM " + sql)[0][0]}</span>'
                 )
             return
         if i == 1:
@@ -428,7 +567,7 @@ class Window(W.QMainWindow):
                     key,
                     t.keyword,
                     t.source,
-                    "点击发送" if t.source == WEB else t.interval,
+                    "页面识别" if t.source == WEB else t.interval,
                     "运行中" if a else "暂停",
                     f"{t.low} ~ {t.high or '不限'}",
                 )
@@ -472,3 +611,11 @@ class Window(W.QMainWindow):
             if str(row[0]) == old:
                 t.selectRow(r)
         t.resizeColumnsToContents()
+        for c in range(t.columnCount()):
+            t.setColumnWidth(c, max(88, min(360, t.columnWidth(c) + 14)))
+        if i in (2, 3):
+            for c in [0, 9]:
+                t.hideColumn(c)
+            t.horizontalHeader().setSectionResizeMode(2, W.QHeaderView.Stretch)
+        if i == 1:
+            t.horizontalHeader().setSectionResizeMode(1, W.QHeaderView.Stretch)
