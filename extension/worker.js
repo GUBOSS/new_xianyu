@@ -7,7 +7,7 @@ async function sendPage(tab) {
   const [page] = await chrome.scripting.executeScript({target,func:collect});
   const data = page?.result;
   if (!data?.items?.length)
-    return {error:data?.error || '没有识别到商品，请检查登录状态、页面加载和商品价格'};
+    return {error:data?.error || '未收到页面识别结果，请刷新搜索页再试'};
   const response = await fetch('http://127.0.0.1:38471/items', {
     method:'POST', headers:{'Content-Type':'application/json'}, credentials:'omit',
     redirect:'error', signal:AbortSignal.timeout(10000), body:JSON.stringify(data.items)
@@ -30,7 +30,7 @@ chrome.action.onClicked.addListener(async tab => {
       box.textContent='闲鱼助手 · '+message;
       box.style.cssText='position:fixed;top:24px;right:20px;z-index:2147483647;background:#153e3a;color:white;padding:14px 20px;border-radius:10px;font:15px sans-serif;pointer-events:none';
       document.body.appendChild(box);
-      setTimeout(()=>box.remove(),5000);
+      setTimeout(()=>box.remove(),10000);
     }}).catch(()=>{});
   }
 });
