@@ -25,3 +25,7 @@
 ## V1.1 Excel 本地快照
 
 Linux 离屏回归 23 项通过。按所提供源码的导出格式构造测试工作簿，覆盖选表保存、价格解析、错误行、损坏文件、同前缀时间戳切换、静默首轮、降价及新品去重。未取得真实商品表、线上接口授权或 Windows 实机结果。
+
+## V1.2 浏览器主动发送
+
+Linux 离屏回归 26 项。通过本地 Chromium 模拟搜索页执行 extension/collect.js，验证中文标题、地区、货币价格、隐藏卡片、重复编号、非搜索页。通过回环 HTTP 检查来源、首次静默、重复发送、降价和暂停。复测时可设置 XY_FIXTURE 为临时文件路径，顺序执行 node tests/browser_fixture.cjs 和 python -m unittest discover -v，需要 Playwright 和 Chromium。云环境浏览器策略禁止加载未打包扩展，工具栏点击、实际闲鱼布局及 Windows 运行尚未实测。

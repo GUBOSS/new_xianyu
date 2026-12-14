@@ -6,6 +6,7 @@ from PySide6 import QtWidgets as W
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 
+from .browser import WEB
 from .excel import SOURCE
 from .manual import Manual, listing
 from .model import Task
@@ -57,7 +58,7 @@ def form(layout, values, labels):
     for (k, v), label in zip(values.items(), labels):
         if k == "source":
             w = W.QComboBox()
-            w.addItems(["Mock", "JSON", "手动录入", SOURCE])
+            w.addItems(["Mock", "JSON", "手动录入", SOURCE, WEB])
             w.setCurrentText(v)
         elif isinstance(v, bool):
             w = W.QCheckBox()
@@ -100,7 +101,7 @@ class Window(W.QMainWindow):
         super().__init__()
         self.db = db
         self.cfg = cfg
-        self.setWindowTitle("闲鱼监控助手   /   V1.1")
+        self.setWindowTitle("闲鱼监控助手   /   V1.2")
         self.resize(1160, 740)
         root = W.QWidget()
         self.setCentralWidget(root)
@@ -130,7 +131,7 @@ class Window(W.QMainWindow):
                     self.cards.append(card)
                 layout.addWidget(
                     W.QLabel(
-                        "本地模式   ·   闲鱼 Excel / 手动录入 / Mock / JSON   ·   双击商品打开原链接"
+                        "本地模式   ·   闲鱼网页 / 闲鱼 Excel / 手动录入 / Mock / JSON   ·   双击商品打开原链接"
                     )
                 )
             elif i == 7:
@@ -161,7 +162,7 @@ class Window(W.QMainWindow):
                     button(bar, "闲鱼网页搜索", self.web_search)
                     layout.addWidget(
                         W.QLabel(
-                            "网页搜索仅供手动查看，登录由浏览器管理。自动监控使用任务所选的数据源。"
+                            "闲鱼网页任务需启动后，在搜索页点击扩展发送当前页。登录由浏览器管理。"
                         )
                     )
                 if i in (2, 3):
@@ -330,6 +331,10 @@ class Window(W.QMainWindow):
             controls["sheet"].setPlaceholderText("选择参考项目导出的商品表")
             note = W.QLabel("自动跟踪同目录同前缀的时间戳表格。仅本地读取，不联网。")
             f.addRow(pick, note)
+            web_tip = W.QLabel(
+                "启动后在闲鱼搜索页点击浏览器扩展发送商品，不会自动刷新网页。"
+            )
+            f.addRow(web_tip)
             f.addRow(b)
 
             def choose_sheet() -> None:
@@ -344,6 +349,9 @@ class Window(W.QMainWindow):
                 """根据所选来源切换文件控件。"""
                 f.setRowVisible(controls["sheet"], name == SOURCE)
                 f.setRowVisible(pick, name == SOURCE)
+                f.setRowVisible(web_tip, name == WEB)
+                for field in ("hours", "condition", "interval"):
+                    f.setRowVisible(controls[field], name != WEB)
 
             pick.clicked.connect(choose_sheet)
             controls["source"].currentTextChanged.connect(show_sheet)
@@ -351,6 +359,9 @@ class Window(W.QMainWindow):
 
             def submit():
                 t = Task(**read(controls))
+                if t.source == WEB:
+                    t.hours = 0
+                    t.condition = ""
                 if t.source == SOURCE and not t.sheet:
                     W.QMessageBox.warning(
                         d, "请选择文件", "请选择参考项目导出的 .xlsx 文件"
@@ -417,7 +428,7 @@ class Window(W.QMainWindow):
                     key,
                     t.keyword,
                     t.source,
-                    t.interval,
+                    "点击发送" if t.source == WEB else t.interval,
                     "运行中" if a else "暂停",
                     f"{t.low} ~ {t.high or '不限'}",
                 )

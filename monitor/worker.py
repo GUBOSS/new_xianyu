@@ -6,11 +6,12 @@ from datetime import datetime
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from .browser import PORT, WEB, receive
 from .excel import SOURCE, Excel, SheetError
 from .manual import Manual
-from .model import Task, now
+from .model import Item, Task, now
 from .notify import deliver
-from .rules import process
+from .rules import process, words
 from .source import Local, Mock, Restricted
 
 
@@ -23,6 +24,7 @@ class Worker(threading.Thread):
         self.stop_event = threading.Event()
         self.test = threading.Event()
         self.running = set()
+        self.pending: asyncio.Queue[str] = asyncio.Queue()
         self.sources = {
             SOURCE: Excel(),
             "手动录入": Manual(db),
@@ -107,14 +109,62 @@ class Worker(threading.Thread):
         finally:
             self.running.discard(tid)
 
+    def accept_page(self, items: list[Item]) -> int:
+        """把当前页交给运行中的网页任务。返回匹配商品数，无任务时返回 -1。"""
+        if self.stop_event.is_set() or self.pending.qsize() > 500:
+            return -1
+        found = set()
+        enabled = False
+        for tid, rev, data in self.db.query(
+            "SELECT id,revision,data FROM tasks WHERE active"
+        ):
+            task = Task(**json.loads(data))
+            if task.source != WEB:
+                continue
+            enabled = True
+            keys = words(task.keyword)
+            selected = [x for x in items if any(k in x.title.casefold() for k in keys)]
+            # 其他关键词的页面不能提前结束本任务的首次静默。
+            if not selected:
+                continue
+            for alert in process(self.db, tid, rev, task, selected):
+                self.pending.put_nowait(alert)
+            found.update(x.id for x in selected)
+        if enabled:
+            self.log(f"网页收到 {len(items)} 件，关键词匹配 {len(found)} 件")
+        return len(found) if enabled else -1
+
     async def main(self):
         """按任务版本同步调度器，退出前等待进行中的通知。"""
         scheduler = AsyncIOScheduler()
         scheduler.start()
         versions = {}
+        server = None
+        retry_at = 0.0
+        loop = asyncio.get_running_loop()
         try:
             while not self.stop_event.is_set():
                 rows = self.db.query("SELECT id,revision,data FROM tasks WHERE active")
+                has_web = any(
+                    json.loads(data).get("source") == WEB for _, _, data in rows
+                )
+                if has_web and not server and loop.time() >= retry_at:
+                    try:
+                        server = await asyncio.start_server(
+                            lambda r, w: receive(r, w, self.accept_page),
+                            "127.0.0.1",
+                            PORT,
+                            limit=8192,
+                        )
+                        self.log("网页接收已开启，请点击浏览器扩展发送商品")
+                    except OSError:
+                        self.log(f"无法开启网页接收，请检查本机端口 {PORT}", True)
+                        retry_at = loop.time() + 30
+                if server and not has_web:
+                    server.close()
+                    await server.wait_closed()
+                    server = None
+                rows = [row for row in rows if json.loads(row[2]).get("source") != WEB]
                 current = {i: r for i, r, _ in rows}
                 for i in versions.keys() - current.keys():
                     scheduler.remove_job(str(i))
@@ -136,9 +186,17 @@ class Worker(threading.Thread):
                 if self.test.is_set():
                     self.test.clear()
                     await self.send("测试通知 · 闲鱼监控助手 " + now())
-                await asyncio.sleep(0.3)
+                if not self.pending.empty():
+                    await self.send(self.pending.get_nowait())
+                else:
+                    await asyncio.sleep(0.3)
         finally:
             scheduler.pause()
+            if server:
+                server.close()
+                await server.wait_closed()
+            while not self.pending.empty():
+                await self.send(self.pending.get_nowait())
             while self.running:
                 await asyncio.sleep(0.1)
             scheduler.shutdown()
