@@ -6,6 +6,7 @@ from PySide6 import QtWidgets as W
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 
+from .excel import SOURCE
 from .manual import Manual, listing
 from .model import Task
 
@@ -32,6 +33,7 @@ FIELDS = [
     "降价提醒（元，0 关闭）",
     "首次仅建立历史",
     "数据源",
+    "Excel 文件",
 ]
 CONFIG = {
     "暗色主题": False,
@@ -55,7 +57,7 @@ def form(layout, values, labels):
     for (k, v), label in zip(values.items(), labels):
         if k == "source":
             w = W.QComboBox()
-            w.addItems(["Mock", "JSON", "手动录入"])
+            w.addItems(["Mock", "JSON", "手动录入", SOURCE])
             w.setCurrentText(v)
         elif isinstance(v, bool):
             w = W.QCheckBox()
@@ -98,7 +100,7 @@ class Window(W.QMainWindow):
         super().__init__()
         self.db = db
         self.cfg = cfg
-        self.setWindowTitle("闲鱼监控助手   /   V1.0")
+        self.setWindowTitle("闲鱼监控助手   /   V1.1")
         self.resize(1160, 740)
         root = W.QWidget()
         self.setCentralWidget(root)
@@ -128,7 +130,7 @@ class Window(W.QMainWindow):
                     self.cards.append(card)
                 layout.addWidget(
                     W.QLabel(
-                        "本地模式   ·   手动录入 / Mock 模拟行情 / JSON 授权快照   ·   双击商品打开原链接"
+                        "本地模式   ·   闲鱼 Excel / 手动录入 / Mock / JSON   ·   双击商品打开原链接"
                     )
                 )
             elif i == 7:
@@ -322,10 +324,45 @@ class Window(W.QMainWindow):
             f = W.QFormLayout(d)
             controls = form(f, vars(task), FIELDS)
             b = W.QPushButton("保存任务")
+            pick = W.QToolButton()
+            pick.setText("选择 .xlsx")
+            controls["sheet"].setReadOnly(True)
+            controls["sheet"].setPlaceholderText("选择参考项目导出的商品表")
+            note = W.QLabel("自动跟踪同目录同前缀的时间戳表格。仅本地读取，不联网。")
+            f.addRow(pick, note)
             f.addRow(b)
+
+            def choose_sheet() -> None:
+                """选取授权的本地工作簿，取消时保留原设置。"""
+                filename, _ = W.QFileDialog.getOpenFileName(
+                    d, "选择闲鱼商品表", "", "Excel (*.xlsx)"
+                )
+                if filename:
+                    controls["sheet"].setText(filename)
+
+            def show_sheet(name: str) -> None:
+                """根据所选来源切换文件控件。"""
+                f.setRowVisible(controls["sheet"], name == SOURCE)
+                f.setRowVisible(pick, name == SOURCE)
+
+            pick.clicked.connect(choose_sheet)
+            controls["source"].currentTextChanged.connect(show_sheet)
+            show_sheet(task.source)
 
             def submit():
                 t = Task(**read(controls))
+                if t.source == SOURCE and not t.sheet:
+                    W.QMessageBox.warning(
+                        d, "请选择文件", "请选择参考项目导出的 .xlsx 文件"
+                    )
+                    return
+                if t.source == SOURCE and (t.hours or t.condition):
+                    W.QMessageBox.warning(
+                        d,
+                        "请检查",
+                        "参考表无发布时间和成色，请将发布时限设为 0 并清空成色",
+                    )
+                    return
                 if not t.keyword.strip(" 、") or (t.high and t.high < t.low):
                     W.QMessageBox.warning(d, "请检查", "需要关键词且价格范围有效")
                     return

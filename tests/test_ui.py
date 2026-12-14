@@ -125,3 +125,31 @@ class UI(unittest.TestCase):
                 win.tables[2].selectRow(0)
             self.assertEqual(db.query("SELECT price FROM goods"), [(900,)])
             win.timer.stop()
+
+    def test_excel_picker(self):
+        import json
+        from unittest.mock import patch
+
+        from PySide6.QtCore import QTimer
+
+        app = W.QApplication.instance() or W.QApplication([])
+        with tempfile.TemporaryDirectory() as d:
+            db = DB(d + "/db")
+            win = Window(db, CONFIG.copy())
+            win.nav.setCurrentRow(1)
+
+            def fill():
+                dialog = app.activeModalWidget()
+                dialog.findChild(W.QLineEdit).setText("电脑")
+                dialog.findChild(W.QComboBox).setCurrentText("闲鱼 Excel")
+                dialog.findChild(W.QToolButton).click()
+                dialog.findChild(W.QPushButton).click()
+
+            with patch.object(
+                W.QFileDialog, "getOpenFileName", return_value=("电脑.xlsx", "")
+            ):
+                QTimer.singleShot(0, fill)
+                win.action("新建")
+            t = json.loads(db.query("select data from tasks")[0][0])
+            self.assertEqual((t["source"], t["sheet"]), ("闲鱼 Excel", "电脑.xlsx"))
+            win.timer.stop()

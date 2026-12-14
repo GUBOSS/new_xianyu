@@ -6,6 +6,7 @@ from datetime import datetime
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from .excel import SOURCE, Excel, SheetError
 from .manual import Manual
 from .model import Task, now
 from .notify import deliver
@@ -23,6 +24,7 @@ class Worker(threading.Thread):
         self.test = threading.Event()
         self.running = set()
         self.sources = {
+            SOURCE: Excel(),
             "手动录入": Manual(db),
             "Mock": Mock(),
             "JSON": Local(cfg["JSON 文件"]),
@@ -79,6 +81,9 @@ class Worker(threading.Thread):
                 try:
                     items = await asyncio.wait_for(source.fetch(t), 30)
                     break
+                except SheetError as exc:
+                    self.log(f"任务 {tid} Excel 导入失败：{exc}", True)
+                    return
                 except (Restricted, PermissionError):
                     self.db.query(
                         "UPDATE tasks SET active=0,revision=revision+1 WHERE id=? AND revision=?",

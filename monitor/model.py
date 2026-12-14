@@ -16,6 +16,7 @@ class Task:
     drop: float = 0
     silent: bool = True
     source: str = "Mock"
+    sheet: str = ""
 
 
 @dataclass
