@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "闲鱼助手 · 发送当前搜索页",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApkYOByIx2UgN5ikBN72gxh4j7FbbOXhdNd6G2ejNpdchyEEMyjFgrMEXJUeM1shj73ChjweS1wkPh2RuNm8uszqA+okakFd83UpoSefTNEzZX2QkiZen2c7UiY0AJW6LTeuxPT4qKD3tFXwbgaO69wMX6D3aT83KDVUpqFL+2xxOB+rit/ELPxbg3DWX92ev1OmWzTtrWBVeDVda+9mezUb5RJyQfrYvlxX9y0nHjpTdLFMIttJT3ORSG8NeZx21+QkJls7qFZO7Epxo3PQf+ovoNgXm5gAnxgYNL3OvqmeTOwXChEDq19EZBtmpG70IIN0V+hPZ/WU6saL3ylYjjQIDAQAB",
   "permissions": [
     "activeTab",
